@@ -284,14 +284,17 @@ export function factPool({ bills, total, cats, drink, beerPrice, drinkAttend, co
   if (np > 0) add('ratio', `💸 กดโอนกันไปทั้งหมด ${fmt(np)} ครั้ง`);
   return out;
 }
-/* สุ่มแบบคงที่ตามสถานะ (เปิดซ้ำได้ชุดเดิม จนกว่ามีบิลใหม่) หมวดละไม่เกิน 1 ข้อ */
-export function pickFacts(pool, seedStr, max) {
+/* สุ่มแบบคงที่ตามสถานะ (เปิดซ้ำได้ชุดเดิม จนกว่ามีบิลใหม่)
+   เรียงแบบวนหมวด: รอบแรกหมวดละ 1 ข้อ แล้วค่อยรอบสอง ข้อต้นๆ จึงไม่ซ้ำหมวด */
+export function pickFacts(pool, seedStr, max = Infinity) {
   let h = 2166136261;
   for (const ch of seedStr) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
   const a = pool.slice();
   for (let i = a.length - 1; i > 0; i--) { h = (Math.imul(h, 1664525) + 1013904223) >>> 0; const j = h % (i + 1); [a[i], a[j]] = [a[j], a[i]]; }
-  const seen = new Set(), out = [];
-  for (const f of a) { if (out.length >= max) break; if (!seen.has(f.cat)) { seen.add(f.cat); out.push(f); } }
+  const byCat = {}, order = [];
+  a.forEach(f => { if (!byCat[f.cat]) { byCat[f.cat] = []; order.push(f.cat); } byCat[f.cat].push(f); });
+  const out = [];
+  for (let round = 0; out.length < Math.min(max, a.length); round++) order.forEach(c => { if (byCat[c][round] && out.length < max) out.push(byCat[c][round]); });
   return out;
 }
 
@@ -341,9 +344,9 @@ export function computeStats(crew, periodKey) {
   bills.forEach(b => Object.values(peopleOf(b)).forEach(x => { if (x.d) { drinkAttend++; } }));
   /* คลังเกร็ด: สร้างเฉพาะข้อที่เข้าเงื่อนไข แล้วสุ่มขึ้นการ์ดหมวดละไม่เกิน 1 ข้อ */
   const pool = factPool({ bills, total, cats, drink, beerPrice, drinkAttend, count, peopleOf });
-  const picked = pickFacts(pool, `${crew && crew.name}|${period.key}|${count}|${total}`, 4);
-  const facts = picked.map(f => f.text);
-  const moreFacts = pool.filter(f => !picked.includes(f)).map(f => f.text);
+  const factOrder = pickFacts(pool, `${crew && crew.name}|${period.key}|${count}|${total}`).map(f => f.text);
+  const facts = factOrder.slice(0, 4);
+  const moreFacts = factOrder.slice(4);
   if (drink) moreFacts.push(`ค่าเหล้าคิดเป็น ${pct(drink, total)}% ของยอดรวม`);
   if (drink && drinkAttend) moreFacts.push(`ค่าเหล้าเฉลี่ยคนละ ${baht(Math.round(drink / drinkAttend))} บาทต่อวง (นับเฉพาะคนดื่ม)`);
   if (period.kind !== 'month' && count) {
@@ -377,13 +380,18 @@ export function computeStats(crew, periodKey) {
 
   /* สะสมรายคน */
   const P = {};
-  const get = mid => P[mid] || (P[mid] = { mid, attend: 0, s: 0, f: 0, fN: 0, tr: 0, dr: 0, fd: 0, gold: 0, dry: 0, half: 0, last: 0, delays: [], present: [] });
+  const get = mid => P[mid] || (P[mid] = { mid, attend: 0, s: 0, f: 0, fN: 0, tr: 0, dr: 0, fd: 0, gold: 0, silver: 0, dry: 0, half: 0, last: 0, nights: 0, maxDelay: 0, maxShare: 0, dAttend: 0, delays: [], present: [] });
   bills.forEach((b, i) => {
     const ppl = peopleOf(b);
     Object.entries(ppl).forEach(([mid, x]) => {
       const r = get(mid);
       r.attend++; r.s += x.s; r.f += x.f; if (x.f > 0) r.fN++; r.tr += x.tr; r.dr += x.dr; r.fd += x.fd;
       if (x.m === 1) r.gold++;
+      if (x.m === 2) r.silver++;
+      if (x.d) r.dAttend++;
+      r.maxShare = Math.max(r.maxShare, x.s);
+      if (x.at > 0) { const hr = new Date(x.at).getHours(); if (hr >= 1 && hr < 5) r.nights++; }
+      if (x.at > 0 && b.c > 0 && x.at > b.c) r.maxDelay = Math.max(r.maxDelay, x.at - b.c);
       if (!x.d) r.dry++;
       if (x.w > 0 && x.w < 1) r.half++;
       if (x.at > 0 && b.c > 0 && x.at > b.c) r.delays.push(x.at - b.c);
@@ -412,7 +420,7 @@ export function computeStats(crew, periodKey) {
   }
   const pushTop = (list, key, icon, label, detail, value, min = 1) => {
     const w = best(key, min); if (!w) return;
-    list.push({ key, icon, label, name: names(w.mids), detail: typeof detail === 'function' ? detail(w) : detail, value: value(w) });
+    list.push({ key, icon, label, name: names(w.mids), mids: w.mids, detail: typeof detail === 'function' ? detail(w) : detail, value: value(w) });
   };
   pushTop(praise, 's', '💰', 'กระเป๋าตังค์ของวง', 'ยอดจ่ายรวมสูงสุด', w => baht(w.v));
   pushTop(praise, 'f', '🏦', 'ธนาคารประจำวง', w => `สำรองจ่ายไปก่อน ${w.row.fN} ครั้ง`, w => baht(w.v));
@@ -445,10 +453,10 @@ export function computeStats(crew, periodKey) {
   const slow = best('last', 1);
   if (slow) {
     const r = rows.find(x => x.mid === slow.mids[0]);
-    tease.push({ key: 'slowpoke', icon: '🐢', label: 'จอมดอง', name: names(slow.mids), detail: `โอนเป็นคนสุดท้าย ${slow.v} จาก ${settledN} วง`, value: r && r.avgDelay ? duration(r.avgDelay) : '' });
+    tease.push({ key: 'slowpoke', icon: '🐢', label: 'จอมดอง', name: names(slow.mids), mids: slow.mids, detail: `โอนเป็นคนสุดท้าย ${slow.v} จาก ${settledN} วง`, value: r && r.avgDelay ? duration(r.avgDelay) : '' });
   } else {
     const d = best('avgDelay', 1);
-    if (d && rows.filter(r => r.avgDelay > 0).length >= 2) tease.push({ key: 'slowpoke', icon: '🐢', label: 'จอมดอง', name: names(d.mids), detail: 'ใช้เวลาโอนนานที่สุด', value: duration(d.v) });
+    if (d && rows.filter(r => r.avgDelay > 0).length >= 2) tease.push({ key: 'slowpoke', icon: '🐢', label: 'จอมดอง', name: names(d.mids), mids: d.mids, detail: 'ใช้เวลาโอนนานที่สุด', value: duration(d.v) });
   }
   /* หายสาบสูญ: นับจากบิลทั้งหมดของวงจนถึงท้ายช่วงเวลา */
   const upto = allBills.filter(b => (b.d || '') <= periodEnd(period.key));
@@ -457,7 +465,7 @@ export function computeStats(crew, periodKey) {
   const gone = Object.entries(lastSeen).map(([mid, i]) => ({ mid, n: upto.length - 1 - i })).filter(x => x.n >= 2).sort((a, b) => b.n - a.n);
   if (gone.length) {
     const g = gone.filter(x => x.n === gone[0].n).map(x => x.mid);
-    tease.push({ key: 'ghost', icon: '🕵️', label: 'หายสาบสูญ', name: names(g), detail: `ไม่โผล่มา ${gone[0].n} วงติด ยังหายใจอยู่ไหม?`, value: `${gone[0].n} วง` });
+    tease.push({ key: 'ghost', icon: '🕵️', label: 'หายสาบสูญ', name: names(g), mids: g, detail: `ไม่โผล่มา ${gone[0].n} วงติด ยังหายใจอยู่ไหม?`, value: `${gone[0].n} วง` });
   }
   pushTop(tease, 'dry', '🧃', 'สายสุขภาพ', w => w.mids.length === 1 && w.v === w.row.attend ? `มา ${w.v} วง ไม่ดื่มเลยสักแก้ว 👏` : `ไม่ดื่ม ${w.v} จาก ${w.row.attend} วงที่มา`, w => `${w.v} วง`);
   pushTop(tease, 'half', '👻', 'มาครึ่งทาง', 'ใช้สิทธิ์จ่ายครึ่งเดียว', w => `${w.v} ครั้ง`);
@@ -467,8 +475,28 @@ export function computeStats(crew, periodKey) {
   const oweTop = Object.entries(owe).sort((a, b) => b[1] - a[1]);
   if (oweTop.length) {
     const w = oweTop.filter(x => x[1] === oweTop[0][1]).map(x => x[0]);
-    tease.push({ key: 'debtor', icon: '💸', label: 'ลูกหนี้ตัวท็อป', name: names(w), detail: 'ยังค้างโอนรวมทุกบิล', value: baht(oweTop[0][1]) });
+    tease.push({ key: 'debtor', icon: '💸', label: 'ลูกหนี้ตัวท็อป', name: names(w), mids: w, detail: 'ยังค้างโอนรวมทุกบิล', value: baht(oweTop[0][1]) });
   }
+  /* รางวัลแซวเสริม: สุ่มเติมให้การ์ดเต็ม */
+  const extra = [];
+  const one = (key, icon, label, list, detail, value) => { if (list && list.length && list.length <= 3) extra.push({ key, icon, label, name: names(list.map(r => r.mid)), mids: list.map(r => r.mid), detail, value }); };
+  const tops = (arr, f, dir = 1) => { if (!arr.length) return []; const v = dir > 0 ? Math.max(...arr.map(f)) : Math.min(...arr.map(f)); return arr.filter(r => f(r) === v).sort((a, b) => b.s - a.s); };
+  { const l = rows.filter(r => r.attend >= 3 && r.fN === 0); if (l.length && l.length <= 3) one('nopay', '🙈', 'มือไม่ถึงกระเป๋า', tops(l, r => r.attend), `มา ${Math.max(...l.map(r => r.attend))} วง ไม่เคยควักจ่ายก่อนสักครั้ง`, ''); }
+  if (rows.length >= 3) { const l = rows.filter(r => r.attend >= 2); if (l.length >= 3) { const w = tops(l, r => r.s / r.attend, -1); one('light', '🪶', 'ตัวเบาที่สุด', w, 'จ่ายน้อยสุดเมื่อเทียบต่อวง', `${baht(w[0].s / w[0].attend)}/วง`); } }
+  if (count >= 2) { const w = tops(rows, r => r.maxShare); if (w.length && w[0].maxShare > 0) one('crash', '💥', 'พังหนักสุดในคืนเดียว', w, 'จ่ายบิลเดียวแพงสุดในช่วงนี้', baht(w[0].maxShare)); }
+  { const n = {}; allBills.forEach(b => Object.entries(peopleOf(b)).forEach(([mid, x]) => { if (x.ow > 0) n[mid] = (n[mid] || 0) + 1; }));
+    const mx = Math.max(0, ...Object.values(n)); if (mx >= 2) one('multi', '🧾', 'ค้างหลายบิลพร้อมกัน', Object.keys(n).filter(m => n[m] === mx).map(m => ({ mid: m, s: 0 })), 'ยังโอนไม่ครบหลายบิล', `${mx} บิล`); }
+  { const l = rows.filter(r => r.maxDelay > 0); if (l.length >= 2) { const w = tops(l, r => r.maxDelay); one('record', '🐌', 'สถิติโอนช้าสุด', w, 'ครั้งที่ช้าที่สุดครั้งเดียว', duration(w[0].maxDelay)); } }
+  { const l = rows.filter(r => r.silver >= 2 && r.gold === 0); if (l.length) { const w = tops(l, r => r.silver); one('silver', '🥈', 'เกือบได้ทองตลอด', w, `ได้เหรียญเงิน ${w[0].silver} ครั้ง ไม่เคยถึงทอง`, `🥈×${w[0].silver}`); } }
+  { const l = rows.filter(r => r.nights > 0); if (l.length) { const w = tops(l, r => r.nights); one('owl', '🦉', 'นกฮูกโอนเงิน', w, `โอนตอนตี 1–5 ${w[0].nights} ครั้ง ยังไม่หลับอีกเหรอ`, `${w[0].nights} ครั้ง`); } }
+  { const l = rows.filter(r => r.dAttend > 0 && r.dr > 0); if (l.length >= 2) { const w = tops(l, r => r.dr, -1); one('weak', '🍼', 'คออ่อนประจำวง', w, 'ดื่มแต่ค่าเหล้าน้อยสุด', baht(w[0].dr)); } }
+  { const l = rows.filter(r => r.fd > r.dr && r.dAttend > 0); if (l.length) { const w = tops(l, r => r.fd - r.dr); one('eater', '🍗', 'มาเพื่อกิน', w, 'ค่ากับแกล้มแซงค่าเหล้าของตัวเอง', ''); } }
+  if (count >= 3) { const l = rows.filter(r => r.attend === 1); if (l.length && l.length <= 3) one('guest', '🎭', 'แขกรับเชิญ', l, 'โผล่มาแค่วงเดียว แล้วหายไป', '1 วง'); }
+  if (count >= 4) { const l = rows.filter(r => r.attend / count >= 0.4 && r.attend / count <= 0.6); if (l.length && l.length <= 3) one('sometimes', '🎲', 'มาบ้างไม่มาบ้าง', l, `มา ${l[0].attend} จาก ${count} วง`, `${l[0].attend}/${count}`); }
+  /* เรียง: รางวัลหลักก่อน แล้วสุ่มรางวัลเสริม */
+  const CORE = ['slowpoke', 'debtor', 'ghost', 'dry', 'half'];
+  tease.sort((a, b) => CORE.indexOf(a.key) - CORE.indexOf(b.key));
+  tease.push(...pickFacts(extra.map(a => Object.assign({ cat: a.key }, a)), `${crew && crew.name}|${period.key}|${count}|tease`));
 
   /* ตารางรายคน */
   const table = rows.map(r => ({ mid: r.mid, name: nameOf(r.mid), attend: r.attend, share: r.s, fronted: r.f, gold: r.gold, owe: owe[r.mid] || 0 }))
@@ -484,7 +512,7 @@ export function computeStats(crew, periodKey) {
     perBill: count ? Math.round(total / count) : 0,
     perHead: attendTotal ? Math.round(total / attendTotal) : 0,
     cats: CATS.filter(c => cats[c.id]).map(c => ({ id: c.id, label: c.label, amt: cats[c.id] })).sort((a, b) => b.amt - a.amt),
-    facts, moreFacts, topBills, billAwards, praise, tease, table, teaser,
+    facts, moreFacts, factOrder, topBills, billAwards, praise, tease, table, teaser,
     unsettled: bills.filter(b => !b.st).length
   };
 }
@@ -524,8 +552,45 @@ function fxAward(a, tint, accent) {
   ], { spacing: 'md', alignItems: 'center' });
 }
 
+/* ประมาณความสูงของการ์ดแต่ละใบ (หน่วย px ของ LINE) เพื่อเติมเกร็ดให้ใบแรกเต็มพอดีกับใบที่สูงที่สุด
+   ใน carousel ทุกใบสูงเท่าใบที่สูงที่สุด ใบที่เนื้อหาน้อยจะเหลือที่ว่างด้านล่าง */
+const visLen = t => Array.from(String(t)).filter(ch => !/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/.test(ch)).length;
+const linesOf = (t, perLine) => Math.max(1, Math.ceil(visLen(t) / perLine));
+const awardH = a => Math.max(40, 17 + 24 * linesOf(a.name, 18) + (a.detail ? 17 * linesOf(a.detail, 30) : 0));
+const awardsH = list => list.reduce((x, a) => x + awardH(a), 0) + 12 * Math.max(0, list.length - 1);
+const factH = f => 23 * linesOf(f, 31) + 2;
+const billsCardH = s => (s.topBills.length ? 25 + s.topBills.length * 60 + (s.billAwards.length ? 13 + 12 + awardsH(s.billAwards) : 0) : 0);
+const praiseCardH = s => (s.praise.length ? awardsH(s.praise) : 0);
+/* ใบแซว: รางวัลหลักขึ้นก่อน แล้วเติมรางวัลเสริมจนสูงพอดีใบอื่น คนหนึ่งโดนแซวไม่เกิน 2 รางวัล */
+function fitTease(s, target) {
+  const out = [], hits = {};
+  let h = 33;
+  for (const a of s.tease) {
+    const ms = a.mids || [];
+    if (ms.some(m => (hits[m] || 0) >= 2)) continue;
+    const add = awardH(a) + (out.length ? 12 : 0);
+    if (out.length >= 3 && (out.length >= 10 || h + add > target + 10)) break;
+    out.push(a); h += add; ms.forEach(m => { hits[m] = (hits[m] || 0) + 1; });
+  }
+  return out;
+}
+function fitFacts(s, target) {
+  const order = s.factOrder && s.factOrder.length ? s.factOrder : s.facts;
+  const base = 19 + 40 + (s.delta ? 19 : 0) + 76 + (s.cats.length ? 37 + 14 + 8 + s.cats.length * 21 : 0) + 40;
+  const out = order.slice(0, Math.min(3, order.length));        // อย่างน้อย 3 เกร็ด
+  let h = base + out.reduce((x, f) => x + factH(f), 0);
+  for (const f of order.slice(out.length)) {
+    if (out.length >= 10 || h + factH(f) > target + 10) break;
+    out.push(f); h += factH(f);
+  }
+  return out;
+}
+
 export function statsMessage(s, link) {
   const eyebrow = `${s.crewName} · ${s.period.label}`;
+  const baseTarget = Math.max(billsCardH(s), praiseCardH(s));
+  const cardTease = fitTease(s, baseTarget);
+  const cardFacts = fitFacts(s, Math.max(baseTarget, cardTease.length ? awardsH(cardTease) + 33 : 0));
   const pages = [];
   /* 1. ภาพรวม */
   const tile = (value, label) => bx('vertical', [
@@ -548,7 +613,7 @@ export function statsMessage(s, link) {
         tx(c.label, { size: 'xs', color: C.muted, flex: 1 }),
         tx(baht(c.amt), { size: 'xs', color: C.ink, weight: 'bold', flex: 0, align: 'end' })
       ], { spacing: 'sm', alignItems: 'center' })), { spacing: 'xs', margin: 'md' }),
-      s.facts.length && bx('vertical', s.facts.map(f => tx(f, { size: 'sm', color: C.amber, wrap: true })),
+      cardFacts.length && bx('vertical', cardFacts.map(f => tx(f, { size: 'sm', color: C.amber, wrap: true })),
         { backgroundColor: C.amberSoft, cornerRadius: 'md', paddingAll: '12px', spacing: 'xs', margin: 'xl' })
     ], { paddingAll: '20px' }),
     footer: fxFooter(C.amber, link)
@@ -580,11 +645,11 @@ export function statsMessage(s, link) {
     footer: fxFooter(C.green, link)
   }));
   /* 4. รางวัลแซว */
-  if (s.tease.length) pages.push(page => ({
+  if (cardTease.length) pages.push(page => ({
     type: 'bubble', size: 'mega',
     header: fxHeader(C.red, eyebrow, `🙈 รางวัลแซว${s.words.suffix}`, page),
     body: bx('vertical', [
-      ...s.tease.map(a => fxAward(a, C.redSoft, C.red)),
+      ...cardTease.map(a => fxAward(a, C.redSoft, C.red)),
       tx('คำนวณจากบิลจริง ห้ามเถียง 😆', { size: 'xxs', color: C.muted, align: 'center', margin: 'xl' })
     ], { paddingAll: '20px', spacing: 'lg' }),
     footer: fxFooter(C.red, link)
