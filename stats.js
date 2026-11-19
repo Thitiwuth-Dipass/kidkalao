@@ -3,7 +3,6 @@
 import { CATS, listOf, itemTotal } from './calc.js';
 
 export const BEER_PRICE_DEFAULT = 70;   // ราคาเบียร์ขวดใหญ่ที่ใช้เทียบ (บาท) ตั้งใหม่ได้ในหน้าวง
-const KRAPAO_PRICE = 50;                // ข้าวกะเพรา 1 จาน (บาท)
 const DAYS = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสฯ', 'ศุกร์', 'เสาร์'];
 
 /* ---------- เครื่องมือ ---------- */
@@ -225,6 +224,77 @@ const WORDS = {
   all: { total: 'ทั้งหมด', suffix: 'ตลอดกาล', prev: '' }
 };
 
+/* ---------- คลังเกร็ดสนุกๆ ---------- */
+const THINGS = [           // [อีโมจิ, ราคา (บาท), ข้อความ]
+  ['🍛', 50, n => `เท่ากับข้าวกะเพรา ${n} จาน`],
+  ['🧋', 55, n => `เท่ากับชาไข่มุก ${n} แก้ว`],
+  ['🎫', 80, n => `ซื้อลอตเตอรี่ได้ ${n} ใบ ถ้าถูกสักใบก็คืนทุนแล้ว`],
+  ['🍜', 150, n => `กินก๋วยเตี๋ยวได้ 3 มื้อทุกวัน นาน ${n} วัน`],
+  ['🎬', 220, n => `ดูหนังโรงได้ ${n} เรื่อง`],
+  ['📚', 300, n => `ซื้อหนังสือได้ ${n} เล่ม`],
+  ['🥓', 299, n => `กินหมูกระทะบุฟเฟต์ได้ ${n} ครั้ง`],
+  ['👟', 4000, n => `ซื้อรองเท้าวิ่งได้ ${n} คู่ ใส่วิ่งเผาเบียร์พอดี`]
+];
+const dec1 = x => (x >= 10 ? fmt(Math.round(x)) : String(Math.round(x * 10) / 10));
+const dayNo = iso => { const d = parseDate(iso); return d ? Math.round(Date.UTC(d.y, d.m - 1, d.d) / 864e5) : null; };
+export function factPool({ bills, total, cats, drink, beerPrice, drinkAttend, count, peopleOf }) {
+  const out = [];
+  const add = (cat, text) => out.push({ cat, text });
+  /* แปลงเงินเป็นของ */
+  THINGS.forEach(([icon, price, f]) => { const n = Math.floor(total / (price * 100)); if (n >= 1) add('money', `${icon} ${f(fmt(n))}`); });
+  /* เบียร์ขวดใหญ่เทียบเท่า */
+  const beers = drink / (beerPrice * 100);
+  if (beers >= 1) {
+    add('beer', `🍺 ค่าเหล้าเทียบเท่าเบียร์ขวดใหญ่ราว ${fmt(Math.round(beers))} ขวด`);
+    add('beer', `📏 เอาขวดมาเรียงต่อกันยาว ${dec1(beers * 0.29)} เมตร`);
+    const floors = Math.floor(beers * 0.29 / 3);
+    if (floors >= 1) add('beer', `🏢 ซ้อนขวดขึ้นไปได้สูงเท่าตึก ${fmt(floors)} ชั้น`);
+    add('beer', `🏃 ต้องวิ่ง ${dec1(beers * 260 / 60)} กม. ถึงจะเผาผลาญเบียร์หมด (คร่าวๆ)`);
+    if (drinkAttend) add('beer', `🍻 คอเหล้าดื่มกันเฉลี่ยคนละ ${dec1(beers / drinkAttend)} ขวดต่อวง`);
+  }
+  /* วันที่และความถี่ */
+  const dows = bills.map(b => parseDate(b.d)).filter(Boolean).map(d => d.dow);
+  if (count >= 2) {
+    const tally = {}; dows.forEach(d => { tally[d] = (tally[d] || 0) + 1; });
+    const best = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
+    if (best && best[1] >= 2) add('time', `📅 วันโปรด: ${DAYS[best[0]]} (${best[1]} จาก ${count} วง)`);
+  }
+  const days = bills.map(b => dayNo(b.d)).filter(x => x !== null).sort((a, b) => a - b);
+  if (days.length >= 3 && days[days.length - 1] > days[0]) add('time', `📆 เฉลี่ยตั้งวงทุก ${dec1((days[days.length - 1] - days[0]) / (days.length - 1))} วัน`);
+  if (days.length >= 2) {
+    let gap = Infinity; for (let i = 1; i < days.length; i++) gap = Math.min(gap, days[i] - days[i - 1]);
+    if (gap === 0) add('time', '⚡ มีวันที่ตั้งวง 2 รอบในวันเดียว ตับยังไม่ทันพัก');
+    else if (gap <= 2) add('time', `⚡ ห่างกันน้อยสุดแค่ ${gap} วัน ตับยังไม่ทันพัก`);
+  }
+  if (dows.length) {
+    const wk = dows.filter(d => d === 5 || d === 6).length, p = pct(wk, dows.length);
+    if (p >= 60) add('time', `🌙 ตั้งวงวันศุกร์–เสาร์ ${p}% ของทั้งหมด สายปาร์ตี้สุดสัปดาห์`);
+    const weekday = dows.filter(d => d >= 1 && d <= 4).length;
+    if (weekday >= 2) add('time', `💼 ตั้งวงวันจันทร์–พฤหัส ${weekday} ครั้ง พรุ่งนี้ทำงานไหวไหม`);
+  }
+  /* สัดส่วนเงินและการโอน */
+  const food = cats.food || 0;
+  if (drink > food && food > 0) add('ratio', `🍗 ทุกค่าเหล้า 100 บาท กินกับแกล้มแค่ ${Math.round(food * 100 / drink)} บาท มาเพื่อดื่มจริงๆ`);
+  if (food > drink) add('ratio', '🥗 ค่ากับแกล้มแซงค่าเหล้า วงนี้มาเพื่อกินล้วนๆ');
+  const treat = bills.reduce((a, b) => a + Object.values(peopleOf(b)).reduce((x, y) => x + (y.tr || 0), 0), 0);
+  if (treat > 0) add('ratio', `🎁 มีคนใจดีเลี้ยงหรือสมทบรวม ${baht(treat)} บาท`);
+  const cleared = bills.filter(b => b.st && b.np > 0 && b.c > 0 && b.sa > b.c);
+  if (cleared.length) add('ratio', `🧾 เฉลี่ยกว่าจะโอนครบใช้เวลา ${duration(cleared.reduce((a, b) => a + (b.sa - b.c), 0) / cleared.length)} ต่อบิล`);
+  const np = bills.reduce((a, b) => a + (b.np || 0), 0);
+  if (np > 0) add('ratio', `💸 กดโอนกันไปทั้งหมด ${fmt(np)} ครั้ง`);
+  return out;
+}
+/* สุ่มแบบคงที่ตามสถานะ (เปิดซ้ำได้ชุดเดิม จนกว่ามีบิลใหม่) หมวดละไม่เกิน 1 ข้อ */
+export function pickFacts(pool, seedStr, max) {
+  let h = 2166136261;
+  for (const ch of seedStr) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  const a = pool.slice();
+  for (let i = a.length - 1; i > 0; i--) { h = (Math.imul(h, 1664525) + 1013904223) >>> 0; const j = h % (i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+  const seen = new Set(), out = [];
+  for (const f of a) { if (out.length >= max) break; if (!seen.has(f.cat)) { seen.add(f.cat); out.push(f); } }
+  return out;
+}
+
 /* ---------- คำนวณสถิติทั้งหมดของช่วงเวลา ---------- */
 export function computeStats(crew, periodKey) {
   const members = (crew && crew.members) || {};
@@ -267,20 +337,14 @@ export function computeStats(crew, periodKey) {
     }
   }
   const drink = cats.drink || 0;
-  const facts = [], moreFacts = [];
-  const beers = Math.round(drink / (beerPrice * 100));
-  if (beers >= 1) facts.push(`🍺 ค่าเหล้าเทียบเท่าเบียร์ขวดใหญ่ราว ${fmt(beers)} ขวด`);
-  if (count >= 2) {
-    const dow = {};
-    bills.forEach(b => { const d = parseDate(b.d); if (d) dow[d.dow] = (dow[d.dow] || 0) + 1; });
-    const best = Object.entries(dow).sort((a, b) => b[1] - a[1])[0];
-    if (best && best[1] >= 2) facts.push(`📅 วันโปรด: ${DAYS[best[0]]} (${best[1]} จาก ${count} วง)`);
-  }
-  const krapao = Math.round(total / (KRAPAO_PRICE * 100));
-  if (krapao >= 1) facts.push(`🍛 เท่ากับข้าวกะเพรา ${fmt(krapao)} จาน`);
-  if (drink) moreFacts.push(`ค่าเหล้าคิดเป็น ${pct(drink, total)}% ของยอดรวม`);
   let drinkAttend = 0;
   bills.forEach(b => Object.values(peopleOf(b)).forEach(x => { if (x.d) { drinkAttend++; } }));
+  /* คลังเกร็ด: สร้างเฉพาะข้อที่เข้าเงื่อนไข แล้วสุ่มขึ้นการ์ดหมวดละไม่เกิน 1 ข้อ */
+  const pool = factPool({ bills, total, cats, drink, beerPrice, drinkAttend, count, peopleOf });
+  const picked = pickFacts(pool, `${crew && crew.name}|${period.key}|${count}|${total}`, 4);
+  const facts = picked.map(f => f.text);
+  const moreFacts = pool.filter(f => !picked.includes(f)).map(f => f.text);
+  if (drink) moreFacts.push(`ค่าเหล้าคิดเป็น ${pct(drink, total)}% ของยอดรวม`);
   if (drink && drinkAttend) moreFacts.push(`ค่าเหล้าเฉลี่ยคนละ ${baht(Math.round(drink / drinkAttend))} บาทต่อวง (นับเฉพาะคนดื่ม)`);
   if (period.kind !== 'month' && count) {
     const byMonth = {};
