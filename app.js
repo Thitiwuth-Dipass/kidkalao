@@ -1256,7 +1256,7 @@ function flexMessage(kind, link) {
   const listRow = (text, amount, line, color, bg, lineColor, compact) => ({
     type: 'box', layout: 'vertical', spacing: 'xs', backgroundColor: bg, cornerRadius: 'md', paddingAll: compact ? 'sm' : 'md',
     contents: [
-      { type: 'box', layout: 'horizontal', spacing: 'md', contents: [
+      { type: 'box', layout: 'baseline', spacing: 'md', contents: [            // baseline: ชื่อกับยอดเงินอยู่บรรทัดเดียวกันเสมอ แม้มีอีโมจิตัวสูง
         { type: 'text', text, size: 'sm', weight: 'bold', color, flex: 5, wrap: true },
         { type: 'text', text: amount, size: 'sm', weight: 'bold', color, align: 'end', flex: 3 }
       ] },
