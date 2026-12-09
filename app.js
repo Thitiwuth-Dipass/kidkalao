@@ -1042,14 +1042,25 @@ function buildText(link) {
     out.push(s.headline, s.subline, `โอนแล้ว ${s.done}/${n} ${'🟩'.repeat(fill)}${'⬜'.repeat(cells - fill)}`);
   }
   if (s.owe.length) {
-    out.push('', `🐢 ยังไม่โอน${b.round ? ` (ปัดขึ้นเป็นหลัก ${b.round} บาท)` : ''}`);
-    s.owe.forEach(o => out.push(`- ${o.icon} ${nameOf(o.t.from)} โอนให้ ${nameOf(o.t.to)} ${money(o.t.pay)} บาท · ${o.line}`));
-    const pps = [...new Set(r.transfers.map(t => t.to))].map(id => P.find(p => p.id === id)).filter(p => p && ppKind(p.pp));
-    if (pps.length) { out.push('', 'พร้อมเพย์'); pps.forEach(p => out.push(`- ${nameOf(p.id)} ${ppPretty(p.pp)}`)); }
+    const G = groupSettle(s);
+    out.push('', `🐢 ยังไม่โอน ${G.oweG.length} คน · ${s.owe.length} รายการ${b.round ? ` (ปัดขึ้นเป็นหลัก ${b.round} บาท)` : ''}`);
+    G.oweG.forEach(g => {
+      if (g.rows.length === 1) out.push(`- ${g.icon} ${nameOf(g.from)} โอนให้ ${nameOf(g.rows[0].to)} ${money(g.rows[0].amt)} บาท · ${g.line}`);
+      else { out.push(`- ${g.icon} ${nameOf(g.from)} โอนรวม ${money(g.total)} บาท · ${g.line}`); g.rows.forEach(x => out.push(`    → ${nameOf(x.to)} ${money(x.amt)} บาท`)); }
+    });
+    const pps = [...new Set(r.transfers.map(t => t.to))].map(id => P.find(p => p.id === id)).filter(Boolean);
+    if (pps.length) {
+      out.push('', 'พร้อมเพย์');
+      pps.forEach(p => { const wt = waitingFor(p.id); out.push(`- ${nameOf(p.id)} ${ppKind(p.pp) ? ppNice(p.pp) : '(ยังไม่ได้ใส่พร้อมเพย์)'} · รอรับ ${money(wt.amt)} บาท จาก ${wt.n} คน`); });
+    }
   } else if (!s.active) out.push('ไม่ต้องโอน ทุกคนจ่ายพอดีแล้ว');
   if (s.paid.length) {
-    out.push('', '🏆 โอนแล้ว');
-    s.paid.forEach(o => out.push(`- ${o.icon} ${nameOf(o.pm.from)} โอนให้ ${nameOf(o.pm.to)} ${money(o.pm.paid || o.pm.amt)} บาท · ${o.line}`));
+    const G = groupSettle(s);
+    out.push('', `🏆 โอนแล้ว ${G.paidG.length} คน · ${s.paid.length} รายการ`);
+    G.paidG.forEach(g => {
+      if (g.rows.length === 1) out.push(`- ${g.icon} ${nameOf(g.from)} โอนให้ ${nameOf(g.rows[0].to)} ${money(g.rows[0].amt)} บาท · ${g.line}`);
+      else { out.push(`- ${g.icon} ${nameOf(g.from)} โอนรวม ${money(g.total)} บาท · ${g.line}`); g.rows.forEach(x => out.push(`    → ${nameOf(x.to)} ${money(x.amt)} บาท`)); }
+    });
   }
   if (r.items.length) {
     out.push('', 'รายการ');
@@ -1204,6 +1215,44 @@ function settleStatus() {
   return { active: done + left > 0, allDone, done, left, owe, paid, headline, subline, debtorNames: debtors.map(nameOf) };
 }
 
+/* รวมรายการโอนต่อคน: คนที่ต้องโอนให้หลายคนอยู่กล่องเดียว ได้คำแซว/คำชมคนละ 1 ประโยค */
+function groupSettle(s) {
+  const group = (list, fromOf) => {
+    const out = [], idx = new Map();
+    list.forEach(o => {
+      const f = fromOf(o);
+      if (!idx.has(f)) { idx.set(f, out.length); out.push({ from: f, list: [] }); }
+      out[idx.get(f)].list.push(o);
+    });
+    return out;
+  };
+  const oweG = group(s.owe, o => o.t.from);
+  oweG.forEach((g, i) => {
+    g.icon = s.owe[i].icon; g.line = s.owe[i].line;          // แจกคำแซวตามลำดับคน ไม่ใช่ตามรายการ
+    g.rows = g.list.map(o => ({ to: o.t.to, amt: o.t.pay }));
+    g.total = g.rows.reduce((a, x) => a + x.amt, 0);
+  });
+  const MEDAL = ['🥇', '🥈', '🥉'];
+  const paidG = group(s.paid, o => o.pm.from);
+  paidG.forEach(g => {
+    const pick = g.list.find(o => MEDAL.includes(o.icon)) || g.list[0];   // คนที่ได้เหรียญ ใช้เหรียญกับคำชมของเหรียญ
+    g.icon = pick.icon; g.line = pick.line;
+    g.rows = g.list.map(o => ({ to: o.pm.to, amt: o.pm.paid || o.pm.amt }));
+    g.total = g.rows.reduce((a, x) => a + x.amt, 0);
+  });
+  return { oweG, paidG };
+}
+/* เลขพร้อมเพย์แบบอ่านง่าย: เบอร์ 081-234-5678, เลขบัตร 1-1037-00012-34-5 */
+function ppNice(raw) {
+  const d = String(raw || '').replace(/\D/g, '');
+  return d.length === 13 ? d.replace(/^(\d)(\d{4})(\d{5})(\d{2})(\d)$/, '$1-$2-$3-$4-$5') : ppPretty(d);
+}
+/* ยอดที่แต่ละคนยังรอรับ (จากรายการที่ยังไม่มีใครกดโอนแล้ว) */
+function waitingFor(id) {
+  const ts = app.calc.transfers.filter(t => t.to === id);
+  return { amt: ts.reduce((a, t) => a + t.pay, 0), n: new Set(ts.map(t => t.from)).size };
+}
+
 function flexMessage(kind, link, opts = {}) {
   const canCopy = opts.copy !== false;               // ปุ่มคัดลอกเลขพร้อมเพย์ (ถ้า LINE ไม่รับ จะส่งใหม่แบบไม่มีปุ่ม)
   const r = app.calc, b = app.bill;
@@ -1265,10 +1314,26 @@ function flexMessage(kind, link, opts = {}) {
       ...(compact ? [] : [{ type: 'text', text: line, size: 'xs', color: lineColor, wrap: true }])
     ]
   });
+  /* กล่องต่อคน: โอนให้คนเดียว = แบบเดิม, โอนให้หลายคน = ชื่อ + รวม แล้วแตกเป็น → คนรับ ทีละบรรทัด */
+  const groupRow = (g, color, bg, lineColor, compact) => {
+    if (g.rows.length === 1) return listRow(`${g.icon} ${nameOf(g.from)} → ${nameOf(g.rows[0].to)}`, money(g.rows[0].amt), g.line, color, bg, lineColor, compact);
+    return { type: 'box', layout: 'vertical', spacing: 'xs', backgroundColor: bg, cornerRadius: 'md', paddingAll: compact ? 'sm' : 'md', contents: [
+      { type: 'box', layout: 'baseline', spacing: 'md', contents: [
+        { type: 'text', text: `${g.icon} ${nameOf(g.from)}`, size: 'sm', weight: 'bold', color, flex: 5, wrap: true },
+        { type: 'text', text: `รวม ${money(g.total)}`, size: 'sm', weight: 'bold', color, align: 'end', flex: 3 }
+      ] },
+      ...g.rows.map(x => ({ type: 'box', layout: 'baseline', spacing: 'md', paddingStart: 'xl', contents: [
+        { type: 'text', text: `→ ${nameOf(x.to)}`, size: 'sm', color, flex: 5, wrap: true },
+        { type: 'text', text: money(x.amt), size: 'sm', color, align: 'end', flex: 3 }
+      ] })),
+      ...(compact ? [] : [{ type: 'text', text: g.line, size: 'xs', color: lineColor, wrap: true }])
+    ] };
+  };
+  const G = s ? groupSettle(s) : { oweG: [], paidG: [] };
   const sections = [];
   if (s && s.owe.length) {
-    sections.push({ title: `🐢 ยังไม่โอน (${s.owe.length})`, color: RED, rows: compact => s.owe.map(o =>
-      listRow(`${o.icon} ${nameOf(o.t.from)} → ${nameOf(o.t.to)}`, money(o.t.pay), o.line, RED, '#FDEBE7', '#B4594A', compact)) });
+    sections.push({ title: `🐢 ยังไม่โอน ${G.oweG.length} คน · ${s.owe.length} รายการ`, color: RED, rows: compact => G.oweG.map(g =>
+      groupRow(g, RED, '#FDEBE7', '#B4594A', compact)) });
   } else if (kind === 'summary' && r.items.length && !r.payments.length) {
     body.push({ type: 'text', text: 'ทุกคนจ่ายพอดีแล้ว ไม่ต้องโอน', size: 'sm', weight: 'bold', color: GOOD, margin: 'lg', wrap: true });
   } else if (kind !== 'summary') {
@@ -1278,28 +1343,28 @@ function flexMessage(kind, link, opts = {}) {
     /* พร้อมเพย์ของคนที่ยังรอรับเงิน: แตะแถวเพื่อคัดลอกเลข */
     const ACC = '#8A5100';
     const ppPeople = [...new Set(r.transfers.map(t => t.to))].map(id => r.people.find(p => p.id === id)).filter(Boolean);
-    const ppShow = k => k.digits.length === 13 ? k.digits.replace(/^(\d)(\d{4})(\d{5})(\d{2})(\d)$/, '$1-$2-$3-$4-$5') : ppPretty(k.digits);
+    const ppShow = k => ppNice(k.digits);
     sections.push({ title: '💳 โอนเข้าพร้อมเพย์', color: ACC, rows: () => ppPeople.map(p => {
-      const k = ppKind(p.pp);
-      if (!k) return { type: 'box', layout: 'baseline', spacing: 'md', backgroundColor: '#FFF3DF', cornerRadius: 'md', paddingAll: 'md', contents: [
-        { type: 'text', text: nameOf(p.id), size: 'sm', weight: 'bold', color: INK, flex: 4, wrap: true },
-        { type: 'text', text: 'ยังไม่ได้ใส่พร้อมเพย์', size: 'xs', color: MUTED, align: 'end', flex: 5, wrap: true }
+      const k = ppKind(p.pp), wt = waitingFor(p.id);
+      /* บรรทัดบน: ชื่อ + ยอดรอรับ  บรรทัดล่าง: เลขพร้อมเพย์ (ตัวใหญ่ ไม่ถูกตัด) + แตะเพื่อคัดลอก */
+      const top = { type: 'box', layout: 'baseline', spacing: 'md', contents: [
+        { type: 'text', text: nameOf(p.id), size: 'sm', weight: 'bold', color: INK, flex: 1, wrap: true },
+        { type: 'text', text: `รอรับ ${money(wt.amt)} จาก ${wt.n} คน`, size: 'xs', weight: 'bold', color: ACC, align: 'end', flex: 0 }
       ] };
-      /* ชื่ออยู่บรรทัดบน เลขพร้อมเพย์ตัวใหญ่อยู่บรรทัดล่าง เลขยาว 13 หลักจะได้ไม่ถูกตัด */
-      const row = { type: 'box', layout: 'vertical', spacing: 'xs', backgroundColor: '#FFF3DF', cornerRadius: 'md', paddingAll: 'md', contents: [
-        { type: 'box', layout: 'baseline', spacing: 'md', contents: [
-          { type: 'text', text: nameOf(p.id), size: 'sm', weight: 'bold', color: INK, flex: 1, wrap: true },
-          ...(canCopy ? [{ type: 'text', text: 'แตะเพื่อคัดลอก', size: 'xxs', color: ACC, flex: 0, decoration: 'underline' }] : [])
-        ] },
-        { type: 'text', text: ppShow(k), size: 'md', weight: 'bold', color: ACC }
-      ] };
-      if (canCopy) row.action = { type: 'clipboard', label: 'คัดลอก', clipboardText: k.digits };
+      const bottom = !k
+        ? { type: 'text', text: 'ยังไม่ได้ใส่พร้อมเพย์', size: 'xs', color: MUTED }
+        : { type: 'box', layout: 'baseline', spacing: 'md', contents: [
+            { type: 'text', text: ppShow(k), size: 'md', weight: 'bold', color: ACC, flex: 1 },
+            ...(canCopy ? [{ type: 'text', text: 'แตะเพื่อคัดลอก', size: 'xxs', color: ACC, flex: 0, decoration: 'underline' }] : [])
+          ] };
+      const row = { type: 'box', layout: 'vertical', spacing: 'xs', backgroundColor: '#FFF3DF', cornerRadius: 'md', paddingAll: 'md', contents: [top, bottom] };
+      if (k && canCopy) row.action = { type: 'clipboard', label: 'คัดลอก', clipboardText: k.digits };
       return row;
     }) });
   }
   if (s && s.paid.length) {
-    sections.push({ title: `🏆 โอนแล้ว (${s.paid.length})`, color: GOOD, rows: compact => s.paid.map(o =>
-      listRow(`${o.icon} ${nameOf(o.pm.from)} → ${nameOf(o.pm.to)}`, money(o.pm.paid || o.pm.amt), o.line, GOOD, '#E3F4E8', '#3F8A5C', compact)) });
+    sections.push({ title: `🏆 โอนแล้ว ${G.paidG.length} คน · ${s.paid.length} รายการ`, color: GOOD, rows: compact => G.paidG.map(g =>
+      groupRow(g, GOOD, '#E3F4E8', '#3F8A5C', compact)) });
   }
 
   const footer = { type: 'box', layout: 'vertical', contents: [
