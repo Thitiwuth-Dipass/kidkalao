@@ -785,6 +785,7 @@ function renderItems() {
       </div>
     </li>`;
   }).join('');
+  if ($('sendItems')) $('sendItems').hidden = !items.length;
   $('itemsFoot').innerHTML = items.length
     ? `<span>รวมทุกรายการ</span><b>${money(app.calc.total)} บาท</b>`
     : '<span class="empty-note" style="flex:1">ยังไม่มีรายการ ใส่ค่าเหล้า ค่ากับแกล้ม หรือค่าห้องได้จากฟอร์มด้านบน ทุกคนในกลุ่มช่วยกันใส่ได้</span>';
@@ -1340,6 +1341,128 @@ function flexMessage(kind, link, opts = {}) {
   if (n) pages[n - 1].body.contents[pages[n - 1].body.contents.length - 1].text = `${n}/${n}`;
   return { type: 'flex', altText: altText.slice(0, 380), contents: { type: 'carousel', contents: pages.slice(0, 12) } };
 }
+/* ---------- การ์ดรายการค่าใช้จ่าย (ส่งแยกจากการ์ดสรุป) ---------- */
+const CAT_HEX = { drink: '#D9850B', mixer: '#2793A8', food: '#C4553A', room: '#7457BD', travel: '#4D8A39', other: '#86939A' };
+const catOf = it => (CAT[it.cat] ? it.cat : 'other');
+function sortedItems() {
+  const order = Object.fromEntries(CATS.map((c, i) => [c.id, i]));
+  return app.calc.items.slice().sort((a, b) => ((order[catOf(a)] ?? 9) - (order[catOf(b)] ?? 9)) || ((a.order || 0) - (b.order || 0)));
+}
+const itemName = it => it.name + (it.qty > 1 ? ` (${it.qty} × ${money(Math.round(it.price * 100))})` : '');
+/* "แบรด เพชร จ่าย · หาร 4 คน: พี่นนท์, พี่เปา, แบรด เพชร, พี่บาก" */
+function itemSplitText(it, withNames) {
+  const { list, warn } = participants(it, people());
+  if (it.mode === 'treat' && !warn) return `${nameOf(it.payer)} จ่าย · ${nameOf(it.treater)} เลี้ยง`;
+  const lbl = warn || it.mode === 'all' ? 'หารทุกคน' : it.mode === 'drinkers' ? 'หารคนดื่ม' : 'หาร';
+  const head = `${nameOf(it.payer)} จ่าย · ${lbl} ${list.length} คน`;
+  return withNames ? `${head}: ${list.map(p => nameOf(p.id)).join(', ')}` : head;
+}
+function contribSplitText(c, withNames) {
+  const { list, warn } = participants(c, people());
+  const lbl = warn || c.mode === 'all' ? 'หักให้ทุกคน' : c.mode === 'drinkers' ? 'หักให้คนดื่ม' : 'หักให้';
+  const head = `${lbl} ${list.length} คน` + (withNames ? `: ${list.map(p => nameOf(p.id)).join(', ')}` : '');
+  return head + (c.handed ? ` · ให้เงินสดกับ ${nameOf(c.handed)} แล้ว` : '');
+}
+function itemsGroups() {
+  const r = app.calc, items = sortedItems();
+  const groups = CATS.map(c => {
+    const its = items.filter(it => catOf(it) === c.id);
+    return { label: c.label, color: CAT_HEX[c.id], total: money(its.reduce((a, it) => a + itemTotal(it), 0)),
+      rows: its.map(it => ({ name: itemName(it), amt: money(itemTotal(it)), sub: w => itemSplitText(it, w) })) };
+  }).filter(g => g.rows.length);
+  if (r.contribs.length) groups.push({ label: 'เงินสมทบ', color: '#1F7346', total: '−' + money(r.contribTotal),
+    rows: r.contribs.map(c => ({ name: `${nameOf(c.from)} ออกให้`, amt: '−' + money(Math.round(c.amt * 100)), sub: w => contribSplitText(c, w) })) });
+  return { items, groups };
+}
+function itemsMessage(link) {
+  const r = app.calc, b = app.bill;
+  const INK = '#13222A', MUTED = '#566870', ACCENT = '#8A5100';
+  const title = b.title.trim() || 'บิลไม่มีชื่อ';
+  const { items, groups } = itemsGroups();
+  const footer = { type: 'box', layout: 'vertical', contents: [
+    { type: 'button', style: 'primary', color: '#A85F00', height: 'sm', action: { type: 'uri', label: 'เปิดบิล', uri: link } }
+  ] };
+  const makeBubble = contents => ({ type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents }, footer });
+  const bytes = o => { const t = JSON.stringify(o); return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(t).length : encodeURIComponent(t).replace(/%[0-9A-F]{2}/gi, '_').length; };
+  const head = cont => [
+    { type: 'text', text: 'คิดค่าเหล้า · รายการค่าใช้จ่าย' + (cont ? ' (ต่อ)' : ''), size: 'xs', color: ACCENT, weight: 'bold' },
+    { type: 'text', text: title, size: 'lg', weight: 'bold', color: INK, wrap: true },
+    ...(cont ? [] : [{ type: 'text', text: [thDate(b.date), `${r.people.length} คน`, `${items.length} รายการ`].filter(Boolean).join(' · '), size: 'xs', color: MUTED }]),
+    { type: 'separator', margin: 'md' }
+  ];
+  const groupHead = (g, cont) => ({ type: 'box', layout: 'baseline', spacing: 'sm', margin: 'xl', contents: [
+    { type: 'text', text: '●', size: 'sm', color: g.color, flex: 0 },
+    { type: 'text', text: g.label + (cont ? ' (ต่อ)' : ''), size: 'sm', weight: 'bold', color: INK, flex: 1, wrap: true },
+    { type: 'text', text: g.total, size: 'sm', weight: 'bold', color: INK, align: 'end', flex: 0 }
+  ] });
+  const rowComp = (x, level) => ({ type: 'box', layout: 'vertical', spacing: 'xs', margin: 'md', paddingStart: 'lg', contents: [
+    { type: 'box', layout: 'baseline', spacing: 'md', contents: [
+      { type: 'text', text: x.name, size: 'sm', color: INK, flex: 5, wrap: true },
+      { type: 'text', text: x.amt, size: 'sm', weight: 'bold', color: INK, align: 'end', flex: 2 }
+    ] },
+    ...(level === 'none' ? [] : [{ type: 'text', text: x.sub(level === 'full'), size: 'xs', color: MUTED, wrap: true }])
+  ] });
+  const line = (l, v, strong) => ({ type: 'box', layout: 'baseline', spacing: 'md', contents: [
+    { type: 'text', text: l, size: 'sm', color: strong ? INK : MUTED, flex: 5, wrap: true },
+    { type: 'text', text: v, size: 'sm', weight: 'bold', color: INK, align: 'end', flex: 3 }
+  ] });
+  const totals = { type: 'box', layout: 'vertical', spacing: 'xs', margin: 'xl', contents: [
+    { type: 'separator' },
+    Object.assign(line('ยอดรวม', money(r.total) + ' บาท', true), { margin: 'md' }),
+    ...(r.contribTotal ? [line('หักเงินสมทบ', '−' + money(r.contribTotal)), line('ที่ต้องหารกัน', signed(r.total - r.contribTotal) + ' บาท', true)] : [])
+  ] };
+  const LIMIT = 24000, TOTAL_LIMIT = 45000;           // LINE: ใบละไม่เกิน 30 KB รวมทั้งชุดไม่เกิน 50 KB เผื่อไว้
+  /* วางทีละบรรทัด ถ้าใบเต็มขึ้นใบใหม่ หมวดที่ต่อจากใบก่อนจะมีหัว "(ต่อ)" */
+  const build = level => {
+    const pages = [];
+    let cur = head(false), headLen = cur.length;
+    const place = parts => {
+      if (bytes(makeBubble([...cur, ...parts])) > LIMIT && cur.length > headLen) {
+        pages.push(cur); cur = head(true); headLen = cur.length; return false;
+      }
+      cur.push(...parts); return true;
+    };
+    groups.forEach(g => {
+      g.rows.forEach((x, i) => {
+        const row = rowComp(x, level);
+        const first = i === 0 ? [groupHead(g, false)] : [];
+        if (!place([...first, row])) cur.push(groupHead(g, i > 0), row);
+      });
+    });
+    if (!place([totals])) cur.push(totals);
+    pages.push(cur);
+    return pages.map(makeBubble);
+  };
+  const altText = `คิดค่าเหล้า: ${title} · รายการค่าใช้จ่าย ${items.length} รายการ · ยอดรวม ${money(r.total)} บาท`.slice(0, 380);
+  let bubs = [];
+  for (const level of ['full', 'count', 'none']) {
+    bubs = build(level);
+    if (bubs.length === 1) return { type: 'flex', altText, contents: bubs[0] };
+    if (bubs.length <= 12 && bytes({ type: 'carousel', contents: bubs }) <= TOTAL_LIMIT) break;
+  }
+  bubs = bubs.slice(0, 12);
+  const n = bubs.length;
+  bubs.forEach((bb, i) => bb.body.contents.push({ type: 'text', text: i < n - 1 ? `${i + 1}/${n} · เลื่อนดูต่อ →` : `${n}/${n}`, size: 'xxs', color: MUTED, align: 'end', margin: 'md' }));
+  return { type: 'flex', altText, contents: { type: 'carousel', contents: bubs } };
+}
+function itemsText(link) {
+  const r = app.calc, b = app.bill;
+  const { items, groups } = itemsGroups();
+  const out = [`คิดค่าเหล้า: ${b.title.trim() || 'บิลไม่มีชื่อ'}${b.date ? ` (${thDate(b.date)})` : ''}`, `รายการค่าใช้จ่าย ${items.length} รายการ · ${r.people.length} คน`];
+  groups.forEach(g => {
+    out.push('', `● ${g.label} ${g.total}`);
+    g.rows.forEach(x => out.push(`- ${x.name} = ${x.amt}`, `  ${x.sub(true)}`));
+  });
+  out.push('', `ยอดรวม ${money(r.total)} บาท`);
+  if (r.contribTotal) out.push(`หักเงินสมทบ ${money(r.contribTotal)} บาท · ที่ต้องหารกัน ${signed(r.total - r.contribTotal)} บาท`);
+  if (link) out.push('', 'เปิดบิล: ' + link);
+  return out.join('\n');
+}
+function sendItems() {
+  if (!app.bill || !app.calc.items.length) return;
+  const link = currentLink();
+  shareOrCopy(itemsMessage(link), itemsText(link), 'ส่งรายการเข้า LINE แล้ว');
+}
 async function sendToLine(kind) {
   if (!app.bill) return;
   const link = currentLink();
@@ -1379,6 +1502,14 @@ function copyText(text, okMsg) {
 }
 $('inviteBtn').addEventListener('click', () => sendToLine('invite'));
 $('sendSummary').addEventListener('click', () => sendToLine('summary'));
+/* ปุ่มส่งรายการค่าใช้จ่าย ใต้บรรทัด "รวมทุกรายการ" (สร้างจากโค้ด ไม่ต้องแก้ index.html) */
+(() => {
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'btn wide'; btn.id = 'sendItems'; btn.hidden = true;
+  btn.style.marginTop = '12px'; btn.textContent = 'ส่งรายการเข้ากลุ่ม';
+  $('itemsFoot').after(btn);
+  btn.addEventListener('click', sendItems);
+})();
 $('copyBtn').addEventListener('click', () => copyText(buildText(currentLink()), 'คัดลอกสรุปแล้ว ไปวางในแชท LINE ได้เลย'));
 $('copyLinkBtn').addEventListener('click', () => copyText(currentLink(), 'คัดลอกลิงก์บิลแล้ว'));
 
