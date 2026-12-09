@@ -1203,7 +1203,8 @@ function settleStatus() {
   return { active: done + left > 0, allDone, done, left, owe, paid, headline, subline, debtorNames: debtors.map(nameOf) };
 }
 
-function flexMessage(kind, link) {
+function flexMessage(kind, link, opts = {}) {
+  const canCopy = opts.copy !== false;               // ปุ่มคัดลอกเลขพร้อมเพย์ (ถ้า LINE ไม่รับ จะส่งใหม่แบบไม่มีปุ่ม)
   const r = app.calc, b = app.bill;
   const INK = '#13222A', MUTED = '#566870', ACCENT = '#8A5100', GOOD = '#1F7346';
   const title = b.title.trim() || 'บิลไม่มีชื่อ';
@@ -1272,6 +1273,29 @@ function flexMessage(kind, link) {
   } else if (kind !== 'summary') {
     body.push({ type: 'text', text: 'มาช่วยกันใส่ค่าใช้จ่ายในบิลนี้ แล้วระบบจะคิดให้ว่าใครต้องโอนให้ใครเท่าไร', size: 'sm', color: MUTED, margin: 'lg', wrap: true });
   }
+  if (s && s.owe.length) {
+    /* พร้อมเพย์ของคนที่ยังรอรับเงิน: แตะแถวเพื่อคัดลอกเลข */
+    const ACC = '#8A5100';
+    const ppPeople = [...new Set(r.transfers.map(t => t.to))].map(id => r.people.find(p => p.id === id)).filter(Boolean);
+    const ppShow = k => k.digits.length === 13 ? k.digits.replace(/^(\d)(\d{4})(\d{5})(\d{2})(\d)$/, '$1-$2-$3-$4-$5') : ppPretty(k.digits);
+    sections.push({ title: '💳 โอนเข้าพร้อมเพย์', color: ACC, rows: () => ppPeople.map(p => {
+      const k = ppKind(p.pp);
+      if (!k) return { type: 'box', layout: 'baseline', spacing: 'md', backgroundColor: '#FFF3DF', cornerRadius: 'md', paddingAll: 'md', contents: [
+        { type: 'text', text: nameOf(p.id), size: 'sm', weight: 'bold', color: INK, flex: 4, wrap: true },
+        { type: 'text', text: 'ยังไม่ได้ใส่พร้อมเพย์', size: 'xs', color: MUTED, align: 'end', flex: 5, wrap: true }
+      ] };
+      /* ชื่ออยู่บรรทัดบน เลขพร้อมเพย์ตัวใหญ่อยู่บรรทัดล่าง เลขยาว 13 หลักจะได้ไม่ถูกตัด */
+      const row = { type: 'box', layout: 'vertical', spacing: 'xs', backgroundColor: '#FFF3DF', cornerRadius: 'md', paddingAll: 'md', contents: [
+        { type: 'box', layout: 'baseline', spacing: 'md', contents: [
+          { type: 'text', text: nameOf(p.id), size: 'sm', weight: 'bold', color: INK, flex: 1, wrap: true },
+          ...(canCopy ? [{ type: 'text', text: 'แตะเพื่อคัดลอก', size: 'xxs', color: ACC, flex: 0, decoration: 'underline' }] : [])
+        ] },
+        { type: 'text', text: ppShow(k), size: 'md', weight: 'bold', color: ACC }
+      ] };
+      if (canCopy) row.action = { type: 'clipboard', label: 'คัดลอก', clipboardText: k.digits };
+      return row;
+    }) });
+  }
   if (s && s.paid.length) {
     sections.push({ title: `🏆 โอนแล้ว (${s.paid.length})`, color: GOOD, rows: compact => s.paid.map(o =>
       listRow(`${o.icon} ${nameOf(o.pm.from)} → ${nameOf(o.pm.to)}`, money(o.pm.paid || o.pm.amt), o.line, GOOD, '#E3F4E8', '#3F8A5C', compact)) });
@@ -1322,7 +1346,12 @@ async function sendToLine(kind) {
   if (app.liff && !L().isLoggedIn()) { L().login({ redirectUri: location.href }); return; }
   if (app.liff && L().isApiAvailable && L().isApiAvailable('shareTargetPicker')) {
     try {
-      const res = await L().shareTargetPicker([flexMessage(kind, link)], { isMultiple: true });
+      let res;
+      try { res = await L().shareTargetPicker([flexMessage(kind, link)], { isMultiple: true }); }
+      catch (e1) {                                   // LINE บางรุ่นไม่รับปุ่มคัดลอก ส่งใหม่แบบไม่มีปุ่ม
+        console.warn('share with copy buttons failed', e1);
+        res = await L().shareTargetPicker([flexMessage(kind, link, { copy: false })], { isMultiple: true });
+      }
       if (res) toast('ส่งเข้า LINE แล้ว');
       return;
     } catch (e) {
