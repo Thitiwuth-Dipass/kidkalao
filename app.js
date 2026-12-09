@@ -1250,54 +1250,71 @@ function flexMessage(kind, link) {
     button = s.allDone ? 'ดูบิล' : 'เปิดบิล ไปโอนซะ 💸';
   }
 
+  /* รายการโอน: แสดงครบทุกรายการ
+     ถ้าการ์ดใหญ่เกินที่ LINE รับได้ จะตัดคำแซวออก ถ้ายังเกินอีก จะแบ่งเป็นหลายใบให้เลื่อนดู */
+  const RED = '#AE3828';
+  const listRow = (text, amount, line, color, bg, lineColor, compact) => ({
+    type: 'box', layout: 'vertical', spacing: 'xs', backgroundColor: bg, cornerRadius: 'md', paddingAll: compact ? 'sm' : 'md',
+    contents: [
+      { type: 'box', layout: 'horizontal', spacing: 'md', contents: [
+        { type: 'text', text, size: 'sm', weight: 'bold', color, flex: 5, wrap: true },
+        { type: 'text', text: amount, size: 'sm', weight: 'bold', color, align: 'end', flex: 3 }
+      ] },
+      ...(compact ? [] : [{ type: 'text', text: line, size: 'xs', color: lineColor, wrap: true }])
+    ]
+  });
+  const sections = [];
   if (s && s.owe.length) {
-    /* ยังไม่โอน: กล่องสีแดงอ่อน พร้อมคำแซว */
-    const RED = '#AE3828';
-    const shown = s.owe.slice(0, 15);
-    body.push({ type: 'text', text: `🐢 ยังไม่โอน (${s.owe.length})`, size: 'md', weight: 'bold', color: RED, margin: 'xl' });
-    body.push({ type: 'box', layout: 'vertical', spacing: 'sm', margin: 'sm', contents: shown.map(o => ({
-      type: 'box', layout: 'vertical', spacing: 'xs', backgroundColor: '#FDEBE7', cornerRadius: 'md', paddingAll: 'md',
-      contents: [
-        { type: 'box', layout: 'horizontal', spacing: 'md', contents: [
-          { type: 'text', text: `${o.icon} ${nameOf(o.t.from)} → ${nameOf(o.t.to)}`, size: 'sm', weight: 'bold', color: RED, flex: 5, wrap: true },
-          { type: 'text', text: money(o.t.pay), size: 'sm', weight: 'bold', color: RED, align: 'end', flex: 3 }
-        ] },
-        { type: 'text', text: o.line, size: 'xs', color: '#B4594A', wrap: true }
-      ]
-    })) });
-    if (s.owe.length > shown.length) body.push({ type: 'text', text: `และอีก ${s.owe.length - shown.length} รายการ`, size: 'xs', color: MUTED });
+    sections.push({ title: `🐢 ยังไม่โอน (${s.owe.length})`, color: RED, rows: compact => s.owe.map(o =>
+      listRow(`${o.icon} ${nameOf(o.t.from)} → ${nameOf(o.t.to)}`, money(o.t.pay), o.line, RED, '#FDEBE7', '#B4594A', compact)) });
   } else if (kind === 'summary' && r.items.length && !r.payments.length) {
     body.push({ type: 'text', text: 'ทุกคนจ่ายพอดีแล้ว ไม่ต้องโอน', size: 'sm', weight: 'bold', color: GOOD, margin: 'lg', wrap: true });
   } else if (kind !== 'summary') {
     body.push({ type: 'text', text: 'มาช่วยกันใส่ค่าใช้จ่ายในบิลนี้ แล้วระบบจะคิดให้ว่าใครต้องโอนให้ใครเท่าไร', size: 'sm', color: MUTED, margin: 'lg', wrap: true });
   }
-
   if (s && s.paid.length) {
-    /* โอนแล้ว: กล่องสีเขียวอ่อน พร้อมคำชม คนแรกได้เหรียญทอง */
-    const shown = s.paid.slice(0, 15);
-    body.push({ type: 'text', text: `🏆 โอนแล้ว (${s.paid.length})`, size: 'md', weight: 'bold', color: GOOD, margin: 'xl' });
-    body.push({ type: 'box', layout: 'vertical', spacing: 'sm', margin: 'sm', contents: shown.map(o => ({
-      type: 'box', layout: 'vertical', spacing: 'xs', backgroundColor: '#E3F4E8', cornerRadius: 'md', paddingAll: 'md',
-      contents: [
-        { type: 'box', layout: 'horizontal', spacing: 'md', contents: [
-          { type: 'text', text: `${o.icon} ${nameOf(o.pm.from)} → ${nameOf(o.pm.to)}`, size: 'sm', weight: 'bold', color: GOOD, flex: 5, wrap: true },
-          { type: 'text', text: money(o.pm.paid || o.pm.amt), size: 'sm', weight: 'bold', color: GOOD, align: 'end', flex: 3 }
-        ] },
-        { type: 'text', text: o.line, size: 'xs', color: '#3F8A5C', wrap: true }
-      ]
-    })) });
-    if (s.paid.length > shown.length) body.push({ type: 'text', text: `และอีก ${s.paid.length - shown.length} รายการ`, size: 'xs', color: MUTED });
+    sections.push({ title: `🏆 โอนแล้ว (${s.paid.length})`, color: GOOD, rows: compact => s.paid.map(o =>
+      listRow(`${o.icon} ${nameOf(o.pm.from)} → ${nameOf(o.pm.to)}`, money(o.pm.paid || o.pm.amt), o.line, GOOD, '#E3F4E8', '#3F8A5C', compact)) });
   }
 
-  const bubble = {
-    type: 'bubble',
-    body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: body },
-    footer: { type: 'box', layout: 'vertical', contents: [
-      { type: 'button', style: 'primary', color: s && s.active && !s.allDone ? '#B8432F' : '#A85F00', height: 'sm', action: { type: 'uri', label: button, uri: link } }
-    ] }
+  const footer = { type: 'box', layout: 'vertical', contents: [
+    { type: 'button', style: 'primary', color: s && s.active && !s.allDone ? '#B8432F' : '#A85F00', height: 'sm', action: { type: 'uri', label: button, uri: link } }
+  ] };
+  const makeBubble = (contents, withHeader) => {
+    const bub = { type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents }, footer };
+    if (withHeader && header) bub.header = header;
+    return bub;
   };
-  if (header) bubble.header = header;
-  return { type: 'flex', altText: altText.slice(0, 380), contents: bubble };
+  const LIMIT = 24000;                                   // LINE รับการ์ดได้ไม่เกินราว 30 KB ต่อใบ เผื่อไว้
+  const bytes = o => { const t = JSON.stringify(o); return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(t).length : encodeURIComponent(t).replace(/%[0-9A-F]{2}/gi, '_').length; };
+  const single = compact => makeBubble([...body, ...sections.flatMap(sec => [
+    { type: 'text', text: sec.title, size: 'md', weight: 'bold', color: sec.color, margin: 'xl' },
+    { type: 'box', layout: 'vertical', spacing: compact ? 'xs' : 'sm', margin: 'sm', contents: sec.rows(compact) }
+  ])], true);
+  let bubble = single(false);
+  if (bytes(bubble) > LIMIT) bubble = single(true);
+  if (bytes(bubble) <= LIMIT) return { type: 'flex', altText: altText.slice(0, 380), contents: bubble };
+
+  /* ยังใหญ่เกิน: แบ่งเป็นหลายใบ ใบแรกมีหัวการ์ดและยอดรวม ใบต่อๆ ไปมีแต่รายการ */
+  const pages = [];
+  let cur = [...body], first = true;
+  const flush = () => { pages.push(makeBubble(cur, first)); first = false; cur = []; };
+  sections.forEach(sec => {
+    let started = false, group = [];
+    const openSection = () => { cur.push({ type: 'text', text: started ? `${sec.title} (ต่อ)` : sec.title, size: 'md', weight: 'bold', color: sec.color, margin: 'xl' }); started = true; group = []; cur.push({ type: 'box', layout: 'vertical', spacing: 'xs', margin: 'sm', contents: group }); };
+    openSection();
+    sec.rows(true).forEach(row => {
+      group.push(row);
+      if (bytes(makeBubble(cur, first)) > LIMIT && group.length > 1) {
+        group.pop(); flush(); openSection(); group.push(row);
+      }
+    });
+  });
+  if (cur.length) flush();
+  const n = pages.length;
+  pages.forEach((p, i) => p.body.contents.push({ type: 'text', text: `${i + 1}/${n} · เลื่อนดูต่อ →`, size: 'xxs', color: MUTED, align: 'end', margin: 'md' }));
+  if (n) pages[n - 1].body.contents[pages[n - 1].body.contents.length - 1].text = `${n}/${n}`;
+  return { type: 'flex', altText: altText.slice(0, 380), contents: { type: 'carousel', contents: pages.slice(0, 12) } };
 }
 async function sendToLine(kind) {
   if (!app.bill) return;
